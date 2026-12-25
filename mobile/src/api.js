@@ -13,7 +13,7 @@ import { io } from 'socket.io-client';
  *
  * Example:  export const API_BASE = 'http://192.168.1.10:5000/api';
  */
-export const API_BASE = 'http://192.168.1.10:5000/api'; // <-- CHANGE to your LAN IP
+export const API_BASE = 'https://arrivo-api-wex9.onrender.com/api'; // live Render backend
 export const SOCKET_URL = API_BASE.replace(/\/api\/?$/, '');
 
 let authToken = null;
