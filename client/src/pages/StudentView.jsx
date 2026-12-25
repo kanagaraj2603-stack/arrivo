@@ -1,30 +1,48 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, asList, fmtTime, getSocket, idOf, mergeBusLocation } from '../lib/api.js';
 import { normalizeMe } from '../lib/me.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import LiveMap from '../components/LiveMap.jsx';
 import { AnnouncementsList, ErrorState, Spinner, StatCard, StatusBadge, StopsTimeline } from '../components/ui.jsx';
 
+const NOTIFY_THRESHOLD_MIN = 5;
+const todayISO = () => new Date().toISOString().slice(0, 10); // matches server/seed date convention
+
+/** Straight-line distance in km (same approach as the server simulator). */
+function haversineKm(a, b) {
+  const R = 6371, rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
 export default function StudentView() {
   const { user } = useAuth();
   const [me, setMe] = useState(null);
   const [buses, setBuses] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
+  const [attendance, setAttendance] = useState([]);
+  const [marking, setMarking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [lastUpdate, setLastUpdate] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [notifyOn, setNotifyOn] = useState(() => localStorage.getItem('arrivo_notify') === '1');
+  const notifiedForRef = useRef(null); // stop name we already alerted for this approach
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const [busData, annData] = await Promise.all([
+      const [busData, annData, attData] = await Promise.all([
         api('/api/me/bus'),
         api('/api/announcements').catch(() => []),
+        api('/api/attendance').catch(() => []),
       ]);
       const normalized = normalizeMe(busData);
       setMe(normalized);
       setBuses(normalized.bus && idOf(normalized.bus) ? [normalized.bus] : []);
       setAnnouncements(asList(annData));
+      setAttendance(asList(attData));
     } catch (err) { setError(err); } finally { setLoading(false); }
   }, []);
 
@@ -47,11 +65,79 @@ export default function StudentView() {
     return () => { socket.off('busLocation', onLoc); socket.off('announcement', onAnn); };
   }, []);
 
+  const { bus, route, stops, driver, student } = me || {};
+  const myStop = student?.stopName || student?.stop || user?.stop;
+
+  // --- Bus arrival notification -------------------------------------------
+  // ETA to my assigned stop (from live bus position) when known, else the
+  // server ETA to the next upcoming stop. Alert once per approach.
+  const liveBus = buses[0];
+  const myStopObj = myStop ? (stops || []).find((s) => s.name === myStop) : null;
+  let arrivalEta = me?.etaMinutes ?? null;
+  let arrivalStop = me?.nextStop || null;
+  let arrivalStopTa = me?.nextStopTa || null;
+  if (myStopObj?.lat != null && liveBus?.lat != null) {
+    arrivalEta = Math.max(1, Math.round((haversineKm(liveBus, myStopObj) / 32) * 60));
+    arrivalStop = myStopObj.name;
+    arrivalStopTa = myStopObj.nameTa || null;
+  }
+
+  useEffect(() => {
+    if (arrivalEta == null || !arrivalStop) return;
+    if (arrivalEta > NOTIFY_THRESHOLD_MIN) {
+      // Bus moved away / new approach later — allow alerting again.
+      if (notifiedForRef.current === arrivalStop) notifiedForRef.current = null;
+      return;
+    }
+    if (notifiedForRef.current === arrivalStop) return; // already alerted
+    notifiedForRef.current = arrivalStop;
+    const msg = `🚌 Bus varudhu! ~${arrivalEta} min — ${arrivalStop}${arrivalStopTa ? ` · ${arrivalStopTa}` : ''}`;
+    setToast(msg);
+    if (notifyOn && 'Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('Arrivo — Bus varudhu! 🚌', { body: msg }); } catch { /* toast still shows */ }
+    }
+  }, [arrivalEta, arrivalStop, arrivalStopTa, notifyOn]);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 15000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const toggleNotify = async () => {
+    if (notifyOn) {
+      setNotifyOn(false);
+      localStorage.setItem('arrivo_notify', '0');
+      return;
+    }
+    if ('Notification' in window && Notification.permission === 'default') {
+      await Notification.requestPermission().catch(() => {});
+    }
+    setNotifyOn(true);
+    localStorage.setItem('arrivo_notify', '1');
+    if ('Notification' in window && Notification.permission === 'denied') {
+      setToast('🔔 Browser notifications blocked — in-app alert mattum varum. Site settings la allow pannunga.');
+    } else {
+      setToast(`🔔 Notify me ON — bus ${NOTIFY_THRESHOLD_MIN} min kulla vandha alert varum.`);
+    }
+  };
+
+  // --- Attendance ----------------------------------------------------------
+  const todayRecord = attendance.find((a) => a.date === todayISO());
+  const presentToday = todayRecord?.status === 'present';
+  const markAttendance = async () => {
+    setMarking(true);
+    try {
+      const record = await api('/api/attendance', { method: 'POST', body: {} });
+      setAttendance((prev) => [record, ...prev.filter((a) => a.date !== record.date)]);
+      setToast(record.alreadyMarked ? '✅ Already marked present today.' : '✅ Attendance marked — present!');
+    } catch (err) {
+      setToast(`⚠️ ${err.message}`);
+    } finally { setMarking(false); }
+  };
+
   if (loading) return <Spinner label="Finding your bus…" />;
   if (error) return <ErrorState error={error} onRetry={load} />;
-
-  const { bus, route, stops, driver, student } = me || {};
-  const myStop = student.stop || user?.stop;
 
   return (
     <div className="page">
@@ -60,7 +146,12 @@ export default function StudentView() {
           <h1>👋 Hi, {user?.name?.split(' ')[0] || 'there'}!</h1>
           <p className="muted">Your bus, live on the map.</p>
         </div>
-        <StatusBadge status={me?.status || bus.status} />
+        <div className="row-gap" style={{ marginTop: 0 }}>
+          <button className={`btn btn-small ${notifyOn ? 'btn-primary' : 'btn-ghost'}`} onClick={toggleNotify}>
+            {notifyOn ? '🔔 Notify me: ON' : '🔕 Notify me'}
+          </button>
+          <StatusBadge status={me?.status || bus.status} />
+        </div>
       </div>
 
       <div className="stat-grid">
@@ -77,6 +168,25 @@ export default function StudentView() {
       </div>
 
       <section className="card glass">
+        <div className="card-head">
+          <h3>✅ Attendance · வருகை</h3>
+          {todayRecord
+            ? <StatusBadge status={todayRecord.status} />
+            : <span className="badge status-pending">not marked</span>}
+        </div>
+        <p className="muted">
+          {presentToday
+            ? `Today: present${todayRecord.markedAt ? ` · marked ${fmtTime(todayRecord.markedAt)}` : ''}`
+            : 'Innaikku attendance mark pannunga / Mark your attendance for today.'}
+        </p>
+        <div className="row-gap">
+          <button className="btn btn-primary" onClick={markAttendance} disabled={marking || presentToday}>
+            {presentToday ? '✅ Present today' : marking ? 'Marking…' : '✋ Mark attendance / வருகை'}
+          </button>
+        </div>
+      </section>
+
+      <section className="card glass">
         <h3>📍 Live location</h3>
         <LiveMap buses={buses} stops={stops} height={440} />
       </section>
@@ -91,6 +201,13 @@ export default function StudentView() {
           <AnnouncementsList items={announcements.slice(0, 6)} />
         </section>
       </div>
+
+      {toast && (
+        <div className="toast glass arrival-toast" role="alert">
+          <strong>{toast}</strong>
+          <button className="icon-btn" aria-label="Dismiss" onClick={() => setToast(null)}>✕</button>
+        </div>
+      )}
     </div>
   );
 }

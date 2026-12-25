@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, asList, getSocket, idOf, mergeBusLocation } from '../lib/api.js';
+import { api, asList, fmtTime, getSocket, idOf, mergeBusLocation } from '../lib/api.js';
 import LiveMap from '../components/LiveMap.jsx';
 import { AnnouncementsList, ErrorState, Spinner, StatCard, StatusBadge } from '../components/ui.jsx';
 
@@ -15,6 +15,7 @@ export default function AdminDashboard() {
   const [buses, setBuses] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [route1Stops, setRoute1Stops] = useState([]);
+  const [attendance, setAttendance] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [socketLive, setSocketLive] = useState(false);
@@ -22,12 +23,14 @@ export default function AdminDashboard() {
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const [statsData, busData, annData, routeData] = await Promise.all([
+      const [statsData, busData, annData, routeData, attData] = await Promise.all([
         api('/api/dashboard/stats').catch(() => null),
         api('/api/buses'),
         api('/api/announcements').catch(() => []),
         api('/api/routes/route1').catch(() => null),
+        api('/api/attendance').catch(() => []), // admin: today's records
       ]);
+      setAttendance(asList(attData));
       setRoute1Stops(routeData?.stops || []);
       setStats(statsData);
       setBuses(asList(busData));
@@ -43,13 +46,19 @@ export default function AdminDashboard() {
     const onAnn = (a) => setAnnouncements((prev) => [a, ...prev]);
     const onConnect = () => setSocketLive(true);
     const onDisconnect = () => setSocketLive(false);
+    const onAttendance = (record) => setAttendance((prev) => (
+      prev.some((a) => a.id === record.id)
+        ? prev.map((a) => (a.id === record.id ? record : a))
+        : [record, ...prev]
+    ));
     socket.on('busLocation', onLoc);
     socket.on('announcement', onAnn);
+    socket.on('attendance', onAttendance);
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     setSocketLive(socket.connected);
     return () => {
-      socket.off('busLocation', onLoc); socket.off('announcement', onAnn);
+      socket.off('busLocation', onLoc); socket.off('announcement', onAnn); socket.off('attendance', onAttendance);
       socket.off('connect', onConnect); socket.off('disconnect', onDisconnect);
     };
   }, []);
@@ -58,6 +67,7 @@ export default function AdminDashboard() {
   if (error) return <ErrorState error={error} onRetry={load} />;
 
   const running = buses.filter((b) => String(b.status).toLowerCase() === 'running').length;
+  const presentToday = attendance.filter((a) => a.status === 'present');
   const cards = [
     { icon: '🚌', label: 'Total buses', accent: '#7c5cff', value: pick(stats, ['totalBuses', 'buses', 'busCount']) ?? buses.length, sub: `${running} running now` },
     { icon: '🗺️', label: 'Routes', accent: '#00c2ff', value: pick(stats, ['totalRoutes', 'routes', 'routeCount']) },
@@ -121,6 +131,31 @@ export default function AdminDashboard() {
           <AnnouncementsList items={announcements.slice(0, 4)} />
         </section>
       </div>
+
+      <section className="card glass">
+        <div className="card-head">
+          <h3>✅ Attendance today · வருகை — {presentToday.length} present</h3>
+          <Link className="btn btn-small btn-ghost" to="/admin/attendance">Manage →</Link>
+        </div>
+        {attendance.length === 0 ? <p className="muted">No attendance marked yet today.</p> : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Student</th><th>Department</th><th>Bus</th><th>Status</th><th>Marked</th></tr></thead>
+              <tbody>
+                {attendance.map((a) => (
+                  <tr key={idOf(a)}>
+                    <td><strong>{a.studentName || a.studentId || '—'}</strong></td>
+                    <td>{a.department || '—'}</td>
+                    <td>{a.busNumber != null ? `Bus ${a.busNumber}` : (a.busId || '—')}</td>
+                    <td><StatusBadge status={a.status} /></td>
+                    <td>{a.markedAt ? fmtTime(a.markedAt) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
