@@ -287,3 +287,6 @@ td.actions .btn + .btn { margin-left: 0.4rem; }
 .legend-line { display: inline-block; width: 22px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 .legend-line.main { background: #1d4ed8; }
 .legend-line.branch { background: repeating-linear-gradient(90deg, #7aa5e8 0 5px, transparent 5px 9px); }
+
+/* Bus arrival toast */
+.arrival-toast { border-left: 4px solid #00e0a4; font-size: 1rem; }
