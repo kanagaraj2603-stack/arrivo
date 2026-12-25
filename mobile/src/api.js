@@ -86,6 +86,16 @@ export function postBusLocation(busId, lat, lng) {
   });
 }
 
+/** GET /attendance — student's own records */
+export function getAttendance() {
+  return request('/attendance');
+}
+
+/** POST /attendance — mark self present for today (idempotent) */
+export function markAttendance() {
+  return request('/attendance', { method: 'POST', body: {} });
+}
+
 /** GET /announcements */
 export function getAnnouncements() {
   return request('/announcements');
