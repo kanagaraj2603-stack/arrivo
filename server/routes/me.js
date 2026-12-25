@@ -25,7 +25,8 @@ function myBus(req, res) {
   const busId = req.user.busId;
   const bus = store.buses.find((b) => b.id === busId);
   if (!bus) return res.status(404).json({ message: 'No bus assigned to this user' });
-  res.json(enrichedBus(bus));
+  const student = store.students.find((s) => s.id === req.user.studentId) || null;
+  res.json({ ...enrichedBus(bus), student });
 }
 
 // GET /api/me/bus — student's bus with route, stops, driver, ETA
