@@ -19,9 +19,11 @@ import {
   completeTrip,
   connectSocket,
   getAnnouncements,
+  getAttendance,
   getMyBus,
   getMyTrip,
   login,
+  markAttendance,
   postBusLocation,
   setToken,
   startTrip,
@@ -239,15 +241,22 @@ function StudentScreen({ theme, user }) {
   const [data, setData] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
   const [live, setLive] = useState(null); // latest socket payload for my bus
+  const [attendance, setAttendance] = useState([]);
+  const [marking, setMarking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     setError('');
     try {
-      const [busData, ann] = await Promise.all([getMyBus(), getAnnouncements()]);
+      const [busData, ann, att] = await Promise.all([
+        getMyBus(),
+        getAnnouncements(),
+        getAttendance().catch(() => []),
+      ]);
       setData(busData);
       setAnnouncements(Array.isArray(ann) ? ann : ann?.announcements || []);
+      setAttendance(Array.isArray(att) ? att : []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -270,6 +279,22 @@ function StudentScreen({ theme, user }) {
     });
     return () => socket.disconnect();
   }, [user?.busId]);
+
+  const todayISO = new Date().toISOString().slice(0, 10); // matches server date convention
+  const todayRecord = attendance.find((a) => a.date === todayISO);
+  const presentToday = todayRecord?.status === 'present';
+  const onMarkAttendance = async () => {
+    setMarking(true);
+    try {
+      const record = await markAttendance();
+      setAttendance((prev) => [record, ...prev.filter((a) => a.date !== record.date)]);
+      Alert.alert('✅ Attendance', record.alreadyMarked ? 'Already marked present today.' : 'Marked present for today!');
+    } catch (err) {
+      Alert.alert('Could not mark attendance', err.message);
+    } finally {
+      setMarking(false);
+    }
+  };
 
   if (loading) return <ActivityIndicator style={styles.center} color={theme.accent} />;
 
@@ -316,6 +341,24 @@ function StudentScreen({ theme, user }) {
         <Text style={[styles.hint, { color: theme.muted }]}>
           Dark blue = Main Route / முக்கிய வழித்தடம் · Light blue dashed = Branch / கிளை வழித்தடம்
         </Text>
+      </GlassCard>
+
+      <GlassCard theme={theme}>
+        <Text style={[styles.cardTitle, { color: theme.text }]}>✅ Attendance · வருகை</Text>
+        <Text style={[styles.row, { color: theme.muted }]}>
+          {presentToday
+            ? `Today: present${todayRecord.markedAt ? ` · marked ${fmtTime(todayRecord.markedAt)}` : ''}`
+            : todayRecord
+              ? `Today: ${todayRecord.status}`
+              : 'Not marked yet today.'}
+        </Text>
+        <PrimaryButton
+          theme={theme}
+          title={presentToday ? '✅ Present today' : '✋ Mark attendance / வருகை'}
+          onPress={onMarkAttendance}
+          loading={marking}
+          color={theme.success}
+        />
       </GlassCard>
 
       <GlassCard theme={theme}>
