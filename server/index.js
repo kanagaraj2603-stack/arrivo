@@ -12,6 +12,7 @@ const { startSimulator, busLocationPayload } = require('./simulator');
 const authRoutes = require('./routes/auth');
 const dashboardRoutes = require('./routes/dashboard');
 const meRoutes = require('./routes/me');
+const attendanceRoutes = require('./routes/attendance');
 const { crudRouter, busesRouter } = require('./routes/resources');
 
 const app = express();
@@ -37,7 +38,7 @@ app.use('/api/buses', busesRouter());
 app.use('/api/routes', crudRouter('routes', 'route'));
 app.use('/api/students', crudRouter('students', 'student'));
 app.use('/api/drivers', crudRouter('drivers', 'driver'));
-app.use('/api/attendance', crudRouter('attendance', 'attendance'));
+app.use('/api/attendance', attendanceRoutes); // student self-mark + admin list/CRUD
 app.use('/api/fuel', crudRouter('fuel', 'fuel'));
 app.use('/api/maintenance', crudRouter('maintenance', 'maintenance'));
 app.use('/api/announcements', crudRouter('announcements', 'announcement'));
