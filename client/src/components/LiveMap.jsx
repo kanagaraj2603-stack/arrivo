@@ -118,6 +118,11 @@ export default function LiveMap({ buses = [], stops = [], height = 540 }) {
       L.polyline(line, { color: '#7c5cff', weight: 13, opacity: 0.28, lineCap: 'round', lineJoin: 'round' }).addTo(group); // glow
       L.polyline(line, { color: '#ffffff', weight: 8, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(group); // casing
       L.polyline(line, { color: '#2563eb', weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(group);
+      // Animated flowing dashes over the route (CSS .route-flow)
+      L.polyline(line, {
+        color: '#7dd3fc', weight: 3, opacity: 0.95, lineCap: 'round', lineJoin: 'round',
+        dashArray: '1 14', className: 'route-flow', interactive: false,
+      }).addTo(group);
     }
     pts.filter((st) => st.branch && st.branchFrom != null).forEach((st) => {
       const from = byNumber.get(st.branchFrom);

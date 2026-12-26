@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { fmtDate, idOf } from '../lib/api.js';
 
 export const Spinner = ({ label = 'Loading…' }) => (
@@ -16,16 +17,53 @@ export function ErrorState({ error, onRetry }) {
   );
 }
 
-export const StatCard = ({ icon, label, value, sub, accent }) => (
-  <div className="stat-card glass" style={{ '--accent': accent }}>
-    <div className="stat-icon">{icon}</div>
-    <div>
-      <div className="stat-value">{value ?? '—'}</div>
-      <div className="stat-label">{label}</div>
-      {sub && <div className="stat-sub">{sub}</div>}
+/** Count-up animation for values containing a number ("~10 min", "83%"). */
+function useAnimatedValue(value) {
+  const text = value == null ? '—' : String(value);
+  const match = text.match(/^(.*?)(\d+(?:\.\d+)?)(.*)$/);
+  const target = match ? parseFloat(match[2]) : null;
+  const [shown, setShown] = useState(target ?? 0);
+  const firstRef = useRef(true);
+  useEffect(() => {
+    if (target == null) return undefined;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setShown(target);
+      return undefined;
+    }
+    const from = firstRef.current ? 0 : shown;
+    firstRef.current = false;
+    if (from === target) { setShown(target); return undefined; }
+    const start = performance.now();
+    const dur = 900;
+    let raf;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const e = 1 - Math.pow(1 - t, 3);
+      setShown(from + (target - from) * e);
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+  if (!match) return text;
+  const decimals = (match[2].split('.')[1] || '').length;
+  return `${match[1]}${shown.toFixed(decimals)}${match[3]}`;
+}
+
+export const StatCard = ({ icon, label, value, sub, accent }) => {
+  const animated = useAnimatedValue(value);
+  return (
+    <div className="stat-card glass" style={{ '--accent': accent }}>
+      <div className="stat-icon">{icon}</div>
+      <div>
+        <div className="stat-value">{animated}</div>
+        <div className="stat-label">{label}</div>
+        {sub && <div className="stat-sub">{sub}</div>}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const StatusBadge = ({ status }) => {
   const s = String(status || 'unknown').toLowerCase().replace(/\s+/g, '-');
