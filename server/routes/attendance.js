@@ -1,5 +1,7 @@
 // Attendance: students mark themselves present for today (idempotent per
-// day); admins see today's records. Admin CRUD is kept so the generic
+// day) ONLY when they are physically on/near their assigned bus
+// (geofence, default 300 m — veetula irundhu present poda mudiyaadhu).
+// Admins see today's records. Admin CRUD is kept so the generic
 // ResourcePage (Attendance) keeps working.
 // Dates use the same UTC YYYY-MM-DD convention as data/seed.js and
 // routes/dashboard.js so seeded "today" records line up.
@@ -12,6 +14,20 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 let counter = 1000;
 const newId = () => `attendance-${Date.now()}-${counter++}`;
+
+// Geofence radius: student must be this close to the bus to mark present.
+const GEOFENCE_RADIUS_M = Number(process.env.ATTENDANCE_RADIUS_M) || 300;
+
+function haversineM(a, b) {
+  const R = 6371000, rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+const validCoords = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng)
+  && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
 
 // Add studentName / busNumber so clients don't need extra lookups.
 function enrich(record) {
@@ -57,8 +73,10 @@ router.get('/', auth, (req, res) => {
 });
 
 // POST /api/attendance
-//   student -> mark self present for today (idempotent: repeat calls
-//              return the same record with alreadyMarked: true)
+//   student -> mark self present for today, geofenced: body must carry
+//              { lat, lng } within GEOFENCE_RADIUS_M of the assigned
+//              bus's live location (idempotent once really marked:
+//              repeat calls return alreadyMarked: true)
 //   admin   -> create a record from the body (ResourcePage form)
 router.post('/', auth, (req, res) => {
   if (req.user.role === 'admin' && req.body && req.body.studentId) {
@@ -74,25 +92,66 @@ router.post('/', auth, (req, res) => {
 
   const date = today();
   const existing = store.attendance.find((a) => a.studentId === student.id && a.date === date);
-  if (existing) {
-    if (existing.status !== 'present') {
-      existing.status = 'present';
-      existing.markedAt = new Date().toISOString();
-    }
+  // Already really marked today (markedAt set) — idempotent, no re-check.
+  // Seeded demo rows have no markedAt, so they still go through the
+  // geofence below before counting as marked.
+  if (existing && existing.status === 'present' && existing.markedAt) {
     return res.json({ ...enrich(existing), alreadyMarked: true });
+  }
+
+  // --- Geofence: present only on/near the bus ---------------------------
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  if (!validCoords(lat, lng)) {
+    return res.status(400).json({
+      message: 'Location venum! Present poda unga location allow pannunga. / Location required — allow location access to mark attendance.',
+      code: 'LOCATION_REQUIRED',
+    });
+  }
+  const busId = student.busId || req.user.busId || null;
+  const bus = store.buses.find((b) => b.id === busId);
+  const busLat = Number(bus?.lat ?? bus?.location?.lat);
+  const busLng = Number(bus?.lng ?? bus?.location?.lng);
+  if (!bus || !validCoords(busLat, busLng)) {
+    return res.status(503).json({
+      message: 'Bus location ippo kedakkala, konja neram kalichu try pannunga. / Bus location unavailable right now, try again shortly.',
+      code: 'BUS_LOCATION_UNAVAILABLE',
+    });
+  }
+  const distanceM = Math.round(haversineM({ lat, lng }, { lat: busLat, lng: busLng }));
+  if (distanceM > GEOFENCE_RADIUS_M) {
+    const distText = distanceM >= 1000 ? `${(distanceM / 1000).toFixed(1)} km` : `${distanceM} m`;
+    return res.status(403).json({
+      message: `Bus kitta irundha dhaan present poda mudiyum! Neenga bus la irundhu ~${distText} thooram irukkinga. / You can mark present only on/near the bus — you are ~${distText} away.`,
+      code: 'TOO_FAR_FROM_BUS',
+      distanceM,
+      radiusM: GEOFENCE_RADIUS_M,
+    });
+  }
+
+  const markedAt = new Date().toISOString();
+  if (existing) {
+    existing.status = 'present';
+    existing.markedAt = markedAt;
+    existing.busId = existing.busId || busId;
+    existing.distanceM = distanceM;
+    const io = req.app.get('io');
+    if (io) io.emit('attendance', enrich(existing));
+    return res.json({ ...enrich(existing), alreadyMarked: false, distanceM });
   }
   const record = {
     id: newId(),
     studentId: student.id,
-    busId: student.busId || req.user.busId || null,
+    busId,
     date,
     status: 'present',
-    markedAt: new Date().toISOString(),
+    markedAt,
+    distanceM,
   };
   store.attendance.push(record);
   const io = req.app.get('io');
   if (io) io.emit('attendance', enrich(record));
-  res.status(201).json({ ...enrich(record), alreadyMarked: false });
+  res.status(201).json({ ...enrich(record), alreadyMarked: false, distanceM });
 });
 
 // GET /api/attendance/:id (admin, or the student it belongs to)
