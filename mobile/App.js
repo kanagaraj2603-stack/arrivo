@@ -282,11 +282,19 @@ function StudentScreen({ theme, user }) {
 
   const todayISO = new Date().toISOString().slice(0, 10); // matches server date convention
   const todayRecord = attendance.find((a) => a.date === todayISO);
-  const presentToday = todayRecord?.status === 'present';
+  // Seeded demo rows have no markedAt — only a real mark counts as done.
+  const presentToday = todayRecord?.status === 'present' && Boolean(todayRecord?.markedAt);
   const onMarkAttendance = async () => {
     setMarking(true);
     try {
-      const record = await markAttendance();
+      // Geofence: present only on/near the bus — send current GPS.
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('📍 Location venum', 'Bus kitta irukkinga nu confirm panna location allow pannunga. / Please allow location access to mark attendance.');
+        return;
+      }
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      const record = await markAttendance(pos.coords.latitude, pos.coords.longitude);
       setAttendance((prev) => [record, ...prev.filter((a) => a.date !== record.date)]);
       Alert.alert('✅ Attendance', record.alreadyMarked ? 'Already marked present today.' : 'Marked present for today!');
     } catch (err) {
@@ -347,10 +355,8 @@ function StudentScreen({ theme, user }) {
         <Text style={[styles.cardTitle, { color: theme.text }]}>✅ Attendance · வருகை</Text>
         <Text style={[styles.row, { color: theme.muted }]}>
           {presentToday
-            ? `Today: present${todayRecord.markedAt ? ` · marked ${fmtTime(todayRecord.markedAt)}` : ''}`
-            : todayRecord
-              ? `Today: ${todayRecord.status}`
-              : 'Not marked yet today.'}
+            ? `Today: present · marked ${fmtTime(todayRecord.markedAt)}`
+            : '🚌 Bus kitta irundha dhaan present poda mudiyum (300 m). / Mark present only on or near your bus.'}
         </Text>
         <PrimaryButton
           theme={theme}
