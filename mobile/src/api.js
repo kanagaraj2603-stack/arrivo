@@ -91,9 +91,10 @@ export function getAttendance() {
   return request('/attendance');
 }
 
-/** POST /attendance — mark self present for today (idempotent) */
-export function markAttendance() {
-  return request('/attendance', { method: 'POST', body: {} });
+/** POST /attendance — mark self present for today (geofenced: must send
+ *  current { lat, lng }, server checks distance to the assigned bus) */
+export function markAttendance(lat, lng) {
+  return request('/attendance', { method: 'POST', body: { lat, lng } });
 }
 
 /** GET /announcements */
