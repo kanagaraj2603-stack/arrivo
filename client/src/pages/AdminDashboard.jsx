@@ -98,7 +98,7 @@ export default function AdminDashboard() {
           <h3>🗺️ Live fleet map — Route 1 · Bharathidasan College ⇄ Pallagoundapalayam</h3>
           <Link className="btn btn-small btn-ghost" to="/admin/buses">Manage buses →</Link>
         </div>
-        <LiveMap buses={buses} stops={route1Stops} height={440} />
+        <LiveMap buses={buses} stops={route1Stops} height={560} />
       </section>
 
       <div className="two-col">

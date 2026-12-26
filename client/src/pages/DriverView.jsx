@@ -139,7 +139,7 @@ export default function DriverView() {
 
       <section className="card glass">
         <h3>📍 Live map</h3>
-        <LiveMap buses={buses} stops={stops} height={420} />
+        <LiveMap buses={buses} stops={stops} height={520} />
       </section>
 
       <section className="card glass">

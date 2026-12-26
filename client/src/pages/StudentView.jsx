@@ -188,7 +188,7 @@ export default function StudentView() {
 
       <section className="card glass">
         <h3>📍 Live location</h3>
-        <LiveMap buses={buses} stops={stops} height={440} />
+        <LiveMap buses={buses} stops={stops} height={560} />
       </section>
 
       <div className="two-col">
