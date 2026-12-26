@@ -122,15 +122,35 @@ export default function StudentView() {
     }
   };
 
-  // --- Attendance ----------------------------------------------------------
+  // --- Attendance (geofenced: bus kitta irundha dhaan present) ------------
   const todayRecord = attendance.find((a) => a.date === todayISO());
-  const presentToday = todayRecord?.status === 'present';
+  // Seeded demo rows have no markedAt — only a real mark counts as done.
+  const presentToday = todayRecord?.status === 'present' && Boolean(todayRecord?.markedAt);
+
+  const getPosition = () => new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) {
+      reject(new Error('Indha browser la location support illa. / Location is not supported in this browser.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      (err) => reject(new Error(
+        err.code === err.PERMISSION_DENIED
+          ? '📍 Location allow pannunga! Bus kitta irukkinga nu confirm panna location venum. Browser/site settings la location ON pannitu marupadiyum try pannunga. / Please allow location access to mark attendance.'
+          : '📍 Location kedakkala, GPS ON panni marupadiyum try pannunga. / Could not get your location — turn on GPS and try again.',
+      )),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
+    );
+  });
+
   const markAttendance = async () => {
     setMarking(true);
     try {
-      const record = await api('/api/attendance', { method: 'POST', body: {} });
+      setToast('📍 Unga location check panren… / Checking your location…');
+      const coords = await getPosition();
+      const record = await api('/api/attendance', { method: 'POST', body: coords });
       setAttendance((prev) => [record, ...prev.filter((a) => a.date !== record.date)]);
-      setToast(record.alreadyMarked ? '✅ Already marked present today.' : '✅ Attendance marked — present!');
+      setToast(record.alreadyMarked ? '✅ Already marked present today.' : '✅ Attendance marked — present! 🚌');
     } catch (err) {
       setToast(`⚠️ ${err.message}`);
     } finally { setMarking(false); }
@@ -170,18 +190,18 @@ export default function StudentView() {
       <section className="card glass">
         <div className="card-head">
           <h3>✅ Attendance · வருகை</h3>
-          {todayRecord
-            ? <StatusBadge status={todayRecord.status} />
+          {presentToday
+            ? <StatusBadge status="present" />
             : <span className="badge status-pending">not marked</span>}
         </div>
         <p className="muted">
           {presentToday
-            ? `Today: present${todayRecord.markedAt ? ` · marked ${fmtTime(todayRecord.markedAt)}` : ''}`
-            : 'Innaikku attendance mark pannunga / Mark your attendance for today.'}
+            ? `Today: present · marked ${fmtTime(todayRecord.markedAt)}`
+            : '🚌 Bus la erina / bus kitta irundha dhaan present poda mudiyum (300 m kulla). Veetula irundhu poda mudiyaadhu. / Mark present only when you are on or near your bus.'}
         </p>
         <div className="row-gap">
           <button className="btn btn-primary" onClick={markAttendance} disabled={marking || presentToday}>
-            {presentToday ? '✅ Present today' : marking ? 'Marking…' : '✋ Mark attendance / வருகை'}
+            {presentToday ? '✅ Present today' : marking ? '📍 Location check…' : '✋ Mark attendance / வருகை'}
           </button>
         </div>
       </section>
