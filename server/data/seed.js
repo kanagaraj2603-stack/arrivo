@@ -150,7 +150,7 @@ const maintenance = [
 
 // --- Announcements ------------------------------------------------------------
 const announcements = [
-  { id: 'ann1', title: 'Route 1 timing change', message: 'Bus 1 (Route 1 – Bharathidasan College ⇄ Pallagoundapalayam) starts from Chengapalli at 6:05 AM. Please reach your stop 5 minutes early.', priority: 'high', author: 'Transport Office', createdAt: now() },
+  { id: 'ann1', title: 'Route 1 timing change', message: 'Bus 1 (Route 1 – Bharathidasan College ⇄ Pallagoundapalayam) starts at 7:30 AM and reaches college by 9:30 AM. Evening bus leaves college at 3:00 PM and returns by 5:00 PM. Please reach your stop 5 minutes early.', priority: 'high', author: 'Transport Office', createdAt: now() },
   { id: 'ann2', title: 'Bus 6 under maintenance', message: 'Bus 6 is under maintenance today. Route 2 students are requested to board Bus 2.', priority: 'normal', author: 'Transport Office', createdAt: now() },
   { id: 'ann3', title: 'ID card mandatory', message: 'Students must carry their college ID card while boarding the bus.', priority: 'normal', author: 'Admin', createdAt: now() },
 ];
