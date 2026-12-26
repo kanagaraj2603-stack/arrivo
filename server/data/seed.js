@@ -82,7 +82,7 @@ const routes = [
 
 // --- Drivers -----------------------------------------------------------------
 const drivers = [
-  { id: 'driver1', name: 'Murugan S', phone: '98430 11223', licenseNumber: 'TN33 20150012345', experienceYears: 12, busId: 'bus1', status: 'active' },
+  { id: 'driver1', name: 'Nishanth', phone: '98430 11223', licenseNumber: 'TN33 20150012345', experienceYears: 12, busId: 'bus1', status: 'active' },
   { id: 'driver2', name: 'Ramesh K', phone: '98430 22334', licenseNumber: 'TN36 20170023456', experienceYears: 9, busId: 'bus2', status: 'active' },
   { id: 'driver3', name: 'Selvaraj P', phone: '98430 33445', licenseNumber: 'TN33 20120034567', experienceYears: 15, busId: 'bus3', status: 'active' },
   { id: 'driver4', name: 'Karthik V', phone: '98430 44556', licenseNumber: 'TN33 20190045678', experienceYears: 6, busId: 'bus4', status: 'active' },
@@ -160,7 +160,7 @@ const hash = (pw) => bcrypt.hashSync(pw, 10);
 const users = [
   { id: 'user-admin', name: 'Admin', email: 'admin@arrivo.edu', password: hash('admin123'), role: 'admin', busId: null, routeId: null },
   { id: 'user-student', name: 'Arun Kumar', email: 'student@arrivo.edu', password: hash('student123'), role: 'student', studentId: 'student1', busId: 'bus1', routeId: 'route1' },
-  { id: 'user-driver', name: 'Murugan S', email: 'driver@arrivo.edu', password: hash('driver123'), role: 'driver', driverId: 'driver1', busId: 'bus1', routeId: 'route1' },
+  { id: 'user-driver', name: 'Nishanth', email: 'driver@arrivo.edu', password: hash('driver123'), role: 'driver', driverId: 'driver1', busId: 'bus1', routeId: 'route1' },
 ];
 
 const store = { users, buses, routes, students, drivers, attendance, fuel, maintenance, announcements };
