@@ -13,7 +13,18 @@ export const storeAuth = (token, user) => {
 export const clearAuth = () => {
   localStorage.removeItem('arrivo_token');
   localStorage.removeItem('arrivo_user');
+  // Drop cached GET data so the next user never sees the previous user's bus.
+  Object.keys(localStorage).filter((k) => k.startsWith('arrivo_cache:'))
+    .forEach((k) => localStorage.removeItem(k));
 };
+
+/** Ping the free Render backend early so it wakes while the user logs in. */
+let wakeStarted = false;
+export function wakeServer() {
+  if (wakeStarted) return;
+  wakeStarted = true;
+  fetch(`${API_URL}/api/health`, { cache: 'no-store' }).catch(() => {});
+}
 
 export class ApiError extends Error {
   constructor(message, { status = 0, offline = false } = {}) {
@@ -48,6 +59,37 @@ export async function api(path, { method = 'GET', body } = {}) {
     throw new ApiError(data?.message || data?.error || `Request failed (${res.status})`, { status: res.status });
   }
   return data;
+}
+
+/**
+ * Stale-while-revalidate for safe GETs only (route/bus/announcements).
+ * Returns cached data instantly when present and refreshes in the
+ * background via onFresh, so a sleeping free server never blocks the UI.
+ * Auth and attendance are never cached.
+ */
+const CACHEABLE = ['/api/me/bus', '/api/me/trip', '/api/announcements', '/api/routes', '/api/buses'];
+const cacheKey = (path) => `arrivo_cache:${getStoredUser()?.email || 'anon'}:${path}`;
+export function readCache(path) {
+  try {
+    const raw = localStorage.getItem(cacheKey(path));
+    return raw ? JSON.parse(raw).data : null;
+  } catch { return null; }
+}
+export async function apiCached(path, { onFresh } = {}) {
+  const cacheable = CACHEABLE.some((p) => path.startsWith(p));
+  const cached = cacheable ? readCache(path) : null;
+  const fresh = api(path).then((data) => {
+    if (cacheable) {
+      try { localStorage.setItem(cacheKey(path), JSON.stringify({ at: Date.now(), data })); } catch { /* quota */ }
+    }
+    onFresh?.(data);
+    return data;
+  });
+  if (cached != null) {
+    fresh.catch(() => {}); // stale copy already on screen; refresh is best-effort
+    return cached;
+  }
+  return fresh;
 }
 
 /** Normalise list responses: array, or {data|items|<key>: [...]}. */
