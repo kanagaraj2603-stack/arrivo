@@ -667,3 +667,19 @@ body::before {
   .orb { filter: blur(40px); opacity: 0.35; }
   .glass, .card, .sidebar { backdrop-filter: blur(8px) saturate(130%); -webkit-backdrop-filter: blur(8px) saturate(130%); }
 }
+
+/* Performance pass: keep the 2027 look, cut mobile GPU cost.
+   Continuous blur/orb/shine animations repaint the whole screen on
+   low-end phones; gradients + glass tint stay, motion becomes static. */
+@media (max-width: 700px) {
+  .orb { animation: none; filter: blur(28px); opacity: 0.3; }
+  .glass, .card, .sidebar, .toast, .map-next-chip {
+    backdrop-filter: blur(6px) saturate(125%);
+    -webkit-backdrop-filter: blur(6px) saturate(125%);
+  }
+  .btn-primary::after, .stat-icon, .brand-mark, .brand-mark.big,
+  .timeline li.mine, .badge.status-present, .badge.status-running,
+  .map-shell, body::before { animation: none !important; }
+  .route-flow { animation-duration: 2.4s; }
+  .bus-marker { animation: none; }
+}

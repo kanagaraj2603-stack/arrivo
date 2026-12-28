@@ -2,6 +2,11 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
+import { wakeServer } from './lib/api.js';
+
+// Wake the free backend immediately, before login, so cold-start
+// overlaps with the user typing instead of blocking the first screen.
+wakeServer();
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
