@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, asList, fmtTime, getSocket, idOf, mergeBusLocation } from '../lib/api.js';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { api, apiCached, asList, fmtTime, getSocket, idOf, mergeBusLocation } from '../lib/api.js';
 import { normalizeMe } from '../lib/me.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import LiveMap from '../components/LiveMap.jsx';
+const LiveMap = lazy(() => import('../components/LiveMap.jsx')); // Leaflet loads after first paint
 import { AnnouncementsList, ErrorState, Spinner, StatCard, StatusBadge, StopsTimeline } from '../components/ui.jsx';
 
 const NOTIFY_THRESHOLD_MIN = 5;
@@ -24,27 +24,36 @@ export default function StudentView() {
   const [attendance, setAttendance] = useState([]);
   const [marking, setMarking] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [waking, setWaking] = useState(false);
   const [error, setError] = useState(null);
   const [lastUpdate, setLastUpdate] = useState(null);
   const [toast, setToast] = useState(null);
   const [notifyOn, setNotifyOn] = useState(() => localStorage.getItem('arrivo_notify') === '1');
   const notifiedForRef = useRef(null); // stop name we already alerted for this approach
 
-  const load = useCallback(async () => {
-    setLoading(true); setError(null);
-    try {
-      const [busData, annData, attData] = await Promise.all([
-        api('/api/me/bus'),
-        api('/api/announcements').catch(() => []),
-        api('/api/attendance').catch(() => []),
-      ]);
-      const normalized = normalizeMe(busData);
-      setMe(normalized);
-      setBuses(normalized.bus && idOf(normalized.bus) ? [normalized.bus] : []);
-      setAnnouncements(asList(annData));
-      setAttendance(asList(attData));
-    } catch (err) { setError(err); } finally { setLoading(false); }
+  const applyBus = useCallback((busData) => {
+    const normalized = normalizeMe(busData);
+    setMe(normalized);
+    setBuses(normalized.bus && idOf(normalized.bus) ? [normalized.bus] : []);
   }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true); setError(null); setWaking(false);
+    // Free server cold-start can take ~50s: say so instead of blank lag.
+    const wakeTimer = setTimeout(() => setWaking(true), 4000);
+    try {
+      // Cached route/bus renders instantly; fresh data swaps in behind it.
+      // Attendance loads separately (never cached) so it can't block
+      // the cached bus/route from rendering during a cold start.
+      api('/api/attendance').then((d) => setAttendance(asList(d))).catch(() => {});
+      const [busData, annData] = await Promise.all([
+        apiCached('/api/me/bus', { onFresh: applyBus }),
+        apiCached('/api/announcements', { onFresh: (d) => setAnnouncements(asList(d)) }).catch(() => []),
+      ]);
+      applyBus(busData);
+      setAnnouncements(asList(annData));
+    } catch (err) { setError(err); } finally { clearTimeout(wakeTimer); setLoading(false); }
+  }, [applyBus]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -65,7 +74,7 @@ export default function StudentView() {
     return () => { socket.off('busLocation', onLoc); socket.off('announcement', onAnn); };
   }, []);
 
-  const { bus, route, stops, driver, student } = me || {};
+  const { bus = {}, route = {}, stops, driver = {}, student } = me || {};
   const myStop = student?.stopName || student?.stop || user?.stop;
 
   // --- Bus arrival notification -------------------------------------------
@@ -156,7 +165,7 @@ export default function StudentView() {
     } finally { setMarking(false); }
   };
 
-  if (loading) return <Spinner label="Finding your bus…" />;
+  if (loading && !me) return <Spinner label={waking ? '🚌 Server waking up… free server, 30–50 sec aagalam, konjam wait pannunga' : 'Finding your bus…'} />;
   if (error) return <ErrorState error={error} onRetry={load} />;
 
   return (
@@ -208,7 +217,7 @@ export default function StudentView() {
 
       <section className="card glass">
         <h3>📍 Live location</h3>
-        <LiveMap buses={buses} stops={stops} height={560} />
+        <Suspense fallback={<Spinner label="Map loading…" />}><LiveMap buses={buses} stops={stops} height={560} /></Suspense>
       </section>
 
       <div className="two-col">
