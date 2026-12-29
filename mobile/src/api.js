@@ -43,7 +43,11 @@ async function request(path, options = {}) {
   if (!res.ok) {
     const message =
       (data && (data.message || data.error)) || `Request failed (${res.status})`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    err.code = data && data.code;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -91,8 +95,16 @@ export function getAttendance() {
   return request('/attendance');
 }
 
-/** POST /attendance — mark self present for today (geofenced: must send
- *  current { lat, lng }, server checks distance to the assigned bus) */
+/** POST /attendance/presence { lat, lng } — boarding check-in ping.
+ *  Server starts a 5-minute timer when the student is within 25 m of the
+ *  assigned bus; returns { near, eligible, waitRemainingSec, distanceM }. */
+export function pingPresence(lat, lng) {
+  return request('/attendance/presence', { method: 'POST', body: { lat, lng } });
+}
+
+/** POST /attendance — mark self present for today (anti-cheat: must have
+ *  stayed within 25 m of the bus continuously for 5 minutes; early calls
+ *  fail with code PRESENCE_WAIT, far calls with TOO_FAR_FROM_BUS) */
 export function markAttendance(lat, lng) {
   return request('/attendance', { method: 'POST', body: { lat, lng } });
 }
