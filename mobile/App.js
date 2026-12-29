@@ -24,6 +24,7 @@ import {
   getMyTrip,
   login,
   markAttendance,
+  pingPresence,
   postBusLocation,
   setToken,
   startTrip,
@@ -66,14 +67,17 @@ function GlassCard({ theme, children, style }) {
   );
 }
 
-function PrimaryButton({ theme, title, onPress, loading, color }) {
+function PrimaryButton({ theme, title, onPress, loading, color, disabled }) {
   return (
     <Pressable
       onPress={onPress}
-      disabled={loading}
+      disabled={loading || disabled}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: color || theme.accent, opacity: pressed || loading ? 0.75 : 1 },
+        {
+          backgroundColor: color || theme.accent,
+          opacity: disabled ? 0.45 : pressed || loading ? 0.75 : 1,
+        },
       ]}
     >
       {loading ? (
@@ -87,6 +91,11 @@ function PrimaryButton({ theme, title, onPress, loading, color }) {
 
 function fmtCoord(v) {
   return typeof v === 'number' ? v.toFixed(5) : '—';
+}
+
+function fmtWait(sec) {
+  const s = Math.max(0, Math.ceil(sec || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function fmtTime(v) {
@@ -242,6 +251,9 @@ function StudentScreen({ theme, user }) {
   const [announcements, setAnnouncements] = useState([]);
   const [live, setLive] = useState(null); // latest socket payload for my bus
   const [attendance, setAttendance] = useState([]);
+  const [presence, setPresence] = useState(null); // {near, eligible, waitRemainingSec, distanceM, message, at}
+  const [gpsError, setGpsError] = useState('');
+  const [, setTick] = useState(0); // 1s re-render for countdown
   const [marking, setMarking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -284,6 +296,49 @@ function StudentScreen({ theme, user }) {
   const todayRecord = attendance.find((a) => a.date === todayISO);
   // Seeded demo rows have no markedAt — only a real mark counts as done.
   const presentToday = todayRecord?.status === 'present' && Boolean(todayRecord?.markedAt);
+
+  // Attendance anti-cheat: ping presence every 15s while not marked.
+  // Server requires 5 continuous minutes within 25 m of the bus.
+  useEffect(() => {
+    if (presentToday) return undefined;
+    let cancelled = false;
+    const ping = async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') {
+          if (!cancelled) setGpsError('📍 Location allow pannunga — bus la irukkinga nu confirm panna location venum.');
+          return;
+        }
+        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        const res = await pingPresence(pos.coords.latitude, pos.coords.longitude);
+        if (!cancelled) {
+          setGpsError('');
+          setPresence({ ...res, at: Date.now() });
+        }
+      } catch (err) {
+        if (!cancelled) setGpsError(err.message || 'GPS kedakkala, konja neram kalichu try pannunga.');
+      }
+    };
+    ping();
+    const id = setInterval(ping, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [presentToday]);
+
+  // Tick every second so the countdown moves between pings.
+  useEffect(() => {
+    if (presentToday || !presence?.near || presence?.eligible) return undefined;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [presentToday, presence?.near, presence?.eligible]);
+
+  const waitLeftSec = presence
+    ? Math.max(0, (presence.waitRemainingSec || 0) - (Date.now() - (presence.at || Date.now())) / 1000)
+    : null;
+  const eligible = Boolean(presence?.eligible) || (presence?.near && waitLeftSec === 0);
+
   const onMarkAttendance = async () => {
     setMarking(true);
     try {
@@ -337,6 +392,10 @@ function StudentScreen({ theme, user }) {
         <Text style={[styles.bigEta, { color: theme.accent }]}>
           ETA: {eta != null ? `${eta} min` : '—'}
         </Text>
+        <Text style={[styles.row, { color: theme.text, fontWeight: '700' }]}>
+          🚀 Bus speed: {live?.speed != null ? `${Math.round(live.speed)} km/h` : bus.speed != null ? `${Math.round(bus.speed)} km/h` : '—'}
+          {live ? `  (live, updated ${fmtTime(live.updatedAt || Date.now())})` : ''}
+        </Text>
         <Text style={[styles.row, { color: theme.muted }]}>
           📍 Live location: {fmtCoord(lat)}, {fmtCoord(lng)}
           {live ? `  (updated ${fmtTime(live.updatedAt || Date.now())})` : '  (waiting for live update…)'}
@@ -356,13 +415,30 @@ function StudentScreen({ theme, user }) {
         <Text style={[styles.row, { color: theme.muted }]}>
           {presentToday
             ? `Today: present · marked ${fmtTime(todayRecord.markedAt)}`
-            : '🚌 Bus kitta irundha dhaan present poda mudiyum (300 m). / Mark present only on or near your bus.'}
+            : gpsError
+              ? gpsError
+              : !presence
+                ? '📍 Bus kitta irukkingala nu check pandren…'
+                : eligible
+                  ? '✅ 5 nimisham bus la irundhachu — ippo attendance podalam!'
+                  : presence.near
+                    ? `🚌 Bus la irukka confirm aagitu irukku… innum ${fmtWait(waitLeftSec)} wait pannunga.`
+                    : `Bus kitta vaanga — neenga ~${presence.distanceM} m thooram irukkinga, 25 m kulla 5 nimisham irundha dhaan attendance poda mudiyum.`}
         </Text>
         <PrimaryButton
           theme={theme}
-          title={presentToday ? '✅ Present today' : '✋ Mark attendance / வருகை'}
+          title={
+            presentToday
+              ? '✅ Present today'
+              : eligible
+                ? '✋ Mark attendance / வருகை'
+                : presence?.near
+                  ? `⏳ Wait ${fmtWait(waitLeftSec)}…`
+                  : '🚌 Bus la yerunga first'
+          }
           onPress={onMarkAttendance}
           loading={marking}
+          disabled={!presentToday && !eligible}
           color={theme.success}
         />
       </GlassCard>
@@ -413,6 +489,7 @@ function DriverScreen({ theme, user }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [liveSpeed, setLiveSpeed] = useState(null); // km/h from socket / GPS
   const [lastSent, setLastSent] = useState(null);
   const [error, setError] = useState('');
   const watchRef = useRef(null);
@@ -473,6 +550,10 @@ function DriverScreen({ theme, user }) {
             lng: loc.coords.longitude,
             at: Date.now(),
           });
+          // GPS speed is m/s; -1/null means unavailable.
+          if (loc.coords.speed != null && loc.coords.speed >= 0) {
+            setLiveSpeed(Math.round(loc.coords.speed * 3.6));
+          }
         } catch (err) {
           // Keep watching; surface the latest failure only.
           setError(`GPS send failed: ${err.message}`);
@@ -528,6 +609,9 @@ function DriverScreen({ theme, user }) {
         </Text>
         <Text style={[styles.row, { color: theme.muted }]}>Route: {route.name || user.routeId || '—'}</Text>
         <Text style={[styles.row, { color: theme.muted }]}>Trip status: {status}</Text>
+        <Text style={[styles.row, { color: theme.text, fontWeight: '700' }]}>
+          🚀 Bus speed: {liveSpeed != null ? `${liveSpeed} km/h` : trip?.bus?.speed != null ? `${Math.round(trip.bus.speed)} km/h` : '—'}
+        </Text>
         <Text style={[styles.row, { color: theme.muted }]}>
           GPS sharing: {sharing ? 'ON 📡' : 'OFF'}
           {lastSent
