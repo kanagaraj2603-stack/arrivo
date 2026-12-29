@@ -11,10 +11,22 @@ function haversineKm(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-// Simple ETA (minutes) from a position to a target at ~32 km/h average.
+// ETA (minutes) using the bus's CURRENT live speed, so timing stays
+// accurate as the bus speeds up / slows down. Speed is clamped to a
+// sensible college-bus range (a stopped bus still gets a realistic ETA
+// once it moves again; GPS spikes can't produce a 1-minute ETA), and
+// straight-line distance is scaled by a road factor (roads aren't
+// straight lines).
+const ROAD_FACTOR = 1.25;
+const clampSpeedKmh = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 32; // fallback average
+  return Math.min(55, Math.max(12, n));
+};
 function etaMinutes(from, to, speedKmh = 32) {
   if (!from || !to) return null;
-  return Math.max(1, Math.round((haversineKm(from, to) / speedKmh) * 60));
+  const roadKm = haversineKm(from, to) * ROAD_FACTOR;
+  return Math.max(1, Math.round((roadKm / clampSpeedKmh(speedKmh)) * 60));
 }
 
 function busLocationPayload(bus) {
@@ -22,8 +34,8 @@ function busLocationPayload(bus) {
   const college = route && route.stops.find((st) => st.number === 1);
   return {
     busId: bus.id, lat: bus.lat, lng: bus.lng, etaMinutes: bus.etaMinutes,
-    etaToCollegeMinutes: college ? etaMinutes(bus, college, 32) : null,
-    speed: bus.speed, status: bus.status, nextStop: bus.nextStop,
+    etaToCollegeMinutes: college ? etaMinutes(bus, college, bus.speed) : null,
+    speed: bus.speed != null ? Math.round(bus.speed) : null, // live km/h status: bus.status, nextStop: bus.nextStop,
     nextStopTa: bus.nextStopTa || null, updatedAt: bus.updatedAt,
   };
 }
@@ -64,7 +76,12 @@ function tick(io) {
     if (st.targetIdx >= path.length) st.targetIdx = path.length - 1;
     const target = path[st.targetIdx];
     const distKm = haversineKm(bus, target);
-    const speed = 28 + Math.round(Math.random() * 14); // 28–42 km/h
+    // Smooth realistic speed: drift a few km/h per tick, 24–45 km/h,
+    // slowing near the next stop like a real bus.
+    const prevSpeed = Number(bus.speed) || 32;
+    let speed = prevSpeed + Math.round((Math.random() - 0.5) * 6);
+    if (distKm < 0.4) speed = Math.min(speed, 22);
+    speed = Math.min(45, Math.max(18, speed));
     const stepKm = (speed / 3600) * 3 * 8; // ×8 time-lapse so movement is visible in a demo
 
     if (distKm <= Math.max(stepKm, 0.05)) {
@@ -98,4 +115,4 @@ function startSimulator(io) {
   return setInterval(() => tick(io), 3000);
 }
 
-module.exports = { startSimulator, busLocationPayload, etaMinutes, haversineKm };
+module.exports = { startSimulator, busLocationPayload, etaMinutes, haversineKm, clampSpeedKmh };
