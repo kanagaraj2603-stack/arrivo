@@ -23,6 +23,9 @@ export default function StudentView() {
   const [announcements, setAnnouncements] = useState([]);
   const [attendance, setAttendance] = useState([]);
   const [marking, setMarking] = useState(false);
+  const [presence, setPresence] = useState(null); // server presence status
+  const [presenceError, setPresenceError] = useState(null);
+  const [nowTick, setNowTick] = useState(Date.now());
   const [loading, setLoading] = useState(true);
   const [waking, setWaking] = useState(false);
   const [error, setError] = useState(null);
@@ -30,6 +33,7 @@ export default function StudentView() {
   const [toast, setToast] = useState(null);
   const [notifyOn, setNotifyOn] = useState(() => localStorage.getItem('arrivo_notify') === '1');
   const notifiedForRef = useRef(null); // stop name we already alerted for this approach
+  const getPositionRef = useRef(null);
 
   const applyBus = useCallback((busData) => {
     const normalized = normalizeMe(busData);
@@ -65,7 +69,7 @@ export default function StudentView() {
         if (prev.length && String(idOf(prev[0])) !== String(loc.busId ?? loc.id)) return prev;
         return mergeBusLocation(prev, loc);
       });
-      setMe((prev) => (prev ? { ...prev, etaMinutes: loc.etaMinutes ?? prev.etaMinutes, etaToCollegeMinutes: loc.etaToCollegeMinutes ?? prev.etaToCollegeMinutes, nextStop: loc.nextStop ?? prev.nextStop, nextStopTa: loc.nextStopTa ?? prev.nextStopTa, status: loc.status ?? prev.status } : prev));
+      setMe((prev) => (prev ? { ...prev, etaMinutes: loc.etaMinutes ?? prev.etaMinutes, etaToCollegeMinutes: loc.etaToCollegeMinutes ?? prev.etaToCollegeMinutes, nextStop: loc.nextStop ?? prev.nextStop, nextStopTa: loc.nextStopTa ?? prev.nextStopTa, status: loc.status ?? prev.status, speed: loc.speed ?? prev.speed } : prev));
       setLastUpdate(loc.updatedAt || new Date().toISOString());
     };
     const onAnn = (a) => setAnnouncements((prev) => [a, ...prev]);
@@ -86,7 +90,8 @@ export default function StudentView() {
   let arrivalStop = me?.nextStop || null;
   let arrivalStopTa = me?.nextStopTa || null;
   if (myStopObj?.lat != null && liveBus?.lat != null) {
-    arrivalEta = Math.max(1, Math.round((haversineKm(liveBus, myStopObj) / 32) * 60));
+    const liveSpeed = Math.min(55, Math.max(12, Number(liveBus.speed) || 32));
+    arrivalEta = Math.max(1, Math.round(((haversineKm(liveBus, myStopObj) * 1.25) / liveSpeed) * 60));
     arrivalStop = myStopObj.name;
     arrivalStopTa = myStopObj.nameTa || null;
   }
@@ -136,6 +141,36 @@ export default function StudentView() {
   // Seeded demo rows have no markedAt — only a real mark counts as done.
   const presentToday = todayRecord?.status === 'present' && Boolean(todayRecord?.markedAt);
 
+  // --- Presence tracking (anti-cheat) -------------------------------------
+  // Ping the server every 15s with our location; the server starts a
+  // 5-minute timer once we are within 25 m of the bus and only then
+  // enables attendance. Runs automatically while not marked present.
+  const pingPresence = useCallback(async () => {
+    try {
+      const coords = await getPositionRef.current();
+      const status = await api('/api/attendance/presence', { method: 'POST', body: coords });
+      setPresence({ ...status, at: Date.now() });
+      setPresenceError(null);
+    } catch (err) {
+      setPresenceError(err.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (presentToday) return undefined;
+    pingPresence();
+    const ping = setInterval(pingPresence, 15000);
+    const tick = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => { clearInterval(ping); clearInterval(tick); };
+  }, [presentToday, pingPresence]);
+
+  // Seconds left, counted down locally between server pings.
+  const waitLeftSec = presence
+    ? Math.max(0, presence.waitRemainingSec - Math.floor((nowTick - presence.at) / 1000))
+    : null;
+  const attendanceEligible = Boolean(presence?.near && waitLeftSec === 0);
+  const fmtWait = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+
   const getPosition = () => new Promise((resolve, reject) => {
     if (!('geolocation' in navigator)) {
       reject(new Error('Indha browser la location support illa. / Location is not supported in this browser.'));
@@ -151,6 +186,8 @@ export default function StudentView() {
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
     );
   });
+
+  getPositionRef.current = getPosition;
 
   const markAttendance = async () => {
     setMarking(true);
@@ -191,6 +228,9 @@ export default function StudentView() {
         <StatCard icon="🎓" label="ETA to college" accent="#ff5c8a"
           value={me?.etaToCollegeMinutes != null ? `~${me.etaToCollegeMinutes} min` : '—'}
           sub="Bharathidasan College · பாரதிதாசன் கல்லூரி" />
+        <StatCard icon="🚀" label="Bus speed · வேகம்" accent="#ff7847"
+          value={(liveBus?.speed ?? me?.speed) != null ? `${Math.round(liveBus?.speed ?? me?.speed)} km/h` : '—'}
+          sub={lastUpdate ? `live · updated ${fmtTime(lastUpdate)}` : 'waiting for live update'} />
         <StatCard icon="🗺️" label="Route" accent="#00e0a4" value={route.name || '—'}
           sub={[route.from, route.to].filter(Boolean).join(' → ')} />
         <StatCard icon="🧑‍✈️" label="Driver" accent="#ffb020" value={driver.name || '—'} sub={driver.phone} />
@@ -206,11 +246,22 @@ export default function StudentView() {
         <p className="muted">
           {presentToday
             ? `Today: present · marked ${fmtTime(todayRecord.markedAt)}`
-            : '🚌 Bus la erina / bus kitta irundha dhaan present poda mudiyum (300 m kulla). Veetula irundhu poda mudiyaadhu. / Mark present only when you are on or near your bus.'}
+            : presenceError
+              ? `📍 ${presenceError}`
+              : !presence
+                ? '📍 Bus kitta irukkingala nu check panren… location allow pannunga. / Checking if you are on the bus…'
+                : !presence.near
+                  ? `🚌 Bus kitta vaanga — neenga ~${presence.distanceM} m thooram irukkinga. Bus la erina (25 m kulla) 5 nimisha timer start aagum. / You are ~${presence.distanceM} m from the bus.`
+                  : attendanceEligible
+                    ? '✅ 5 nimisham bus la irundhachu — ippo attendance podalam! / You can mark attendance now.'
+                    : `🚌 Bus la irukka confirm aagitu irukku… ${fmtWait(waitLeftSec)} — innum konja neram bus la irunga. / Stay on the bus ${fmtWait(waitLeftSec)} more.`}
         </p>
         <div className="row-gap">
-          <button className="btn btn-primary" onClick={markAttendance} disabled={marking || presentToday}>
-            {presentToday ? '✅ Present today' : marking ? '📍 Location check…' : '✋ Mark attendance / வருகை'}
+          <button className="btn btn-primary" onClick={markAttendance} disabled={marking || presentToday || !attendanceEligible}>
+            {presentToday ? '✅ Present today'
+              : marking ? '📍 Location check…'
+                : attendanceEligible ? '✋ Mark attendance / வருகை'
+                  : presence?.near ? `⏳ Wait ${fmtWait(waitLeftSec)}…` : '🚌 Bus la erunga first'}
           </button>
         </div>
       </section>

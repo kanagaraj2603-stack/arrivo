@@ -110,7 +110,8 @@ export default function DriverView() {
         <StatCard icon="🗺️" label="Route" accent="#00c2ff" value={route.name || '—'}
           sub={[route.from, route.to].filter(Boolean).join(' → ')} />
         <StatCard icon="🚏" label="Stops" accent="#00e0a4" value={stops.length || '—'} />
-        <StatCard icon="⏱️" label="ETA" accent="#ffb020" value={me?.etaMinutes != null ? `~${me.etaMinutes} min` : '—'} />
+        <StatCard icon="⏱️" label="ETA" accent="#ffb020" value={(buses[0]?.etaMinutes ?? me?.etaMinutes) != null ? `~${buses[0]?.etaMinutes ?? me?.etaMinutes} min` : '—'} />
+        <StatCard icon="🚀" label="Speed · வேகம்" accent="#ff7847" value={buses[0]?.speed != null ? `${Math.round(buses[0].speed)} km/h` : '—'} sub="live" />
       </div>
 
       <section className="card glass">

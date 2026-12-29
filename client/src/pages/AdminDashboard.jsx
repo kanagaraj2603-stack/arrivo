@@ -107,13 +107,14 @@ export default function AdminDashboard() {
           {buses.length === 0 ? <p className="muted">No buses yet — add one from the Buses page.</p> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Bus</th><th>Plate</th><th>Status</th><th>ETA</th></tr></thead>
+                <thead><tr><th>Bus</th><th>Plate</th><th>Status</th><th>Speed</th><th>ETA</th></tr></thead>
                 <tbody>
                   {buses.map((b) => (
                     <tr key={idOf(b)}>
                       <td><strong>{b.number || '—'}</strong></td>
                       <td>{b.plate || '—'}</td>
                       <td><StatusBadge status={b.status} /></td>
+                      <td>{b.speed != null ? `${Math.round(b.speed)} km/h` : '—'}</td>
                       <td>{b.etaMinutes != null ? `~${b.etaMinutes} min` : '—'}</td>
                     </tr>
                   ))}
