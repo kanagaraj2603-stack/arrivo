@@ -4,7 +4,7 @@
 const express = require('express');
 const { store } = require('../data/seed');
 const { auth, requireRole } = require('../middleware/auth');
-const { busLocationPayload, etaMinutes } = require('../simulator');
+const { busLocationPayload, etaMinutes, haversineKm } = require('../simulator');
 
 let counter = 1000;
 const newId = (prefix) => `${prefix}-${Date.now()}-${counter++}`;
@@ -62,12 +62,27 @@ function busesRouter() {
     if (typeof lat !== 'number' || typeof lng !== 'number') {
       return res.status(400).json({ message: 'lat and lng (numbers) are required' });
     }
+    // Live speed (km/h): prefer driver GPS speed; otherwise compute it
+    // from successive location fixes. Clamped + smoothed so one bad GPS
+    // jump can't show 200 km/h.
+    const nowMs = Date.now();
+    let computedSpeed = null;
+    if (bus._lastGps && nowMs > bus._lastGps.at) {
+      const hours = (nowMs - bus._lastGps.at) / 3600000;
+      const raw = haversineKm(bus._lastGps, { lat, lng }) / hours;
+      if (Number.isFinite(raw) && raw <= 90) computedSpeed = raw;
+    }
+    bus._lastGps = { lat, lng, at: nowMs };
     bus.lat = lat; bus.lng = lng; bus.location = { lat, lng };
     bus.gpsOverrideUntil = Date.now() + 30000; // real GPS beats simulator
-    if (typeof speed === 'number') bus.speed = speed;
+    const rawSpeed = (typeof speed === 'number' && Number.isFinite(speed)) ? speed : computedSpeed;
+    if (rawSpeed != null) {
+      const clamped = Math.min(80, Math.max(0, rawSpeed));
+      bus.speed = bus.speed != null ? Math.round(bus.speed * 0.5 + clamped * 0.5) : Math.round(clamped);
+    }
     const route = store.routes.find((r) => r.id === bus.routeId);
     const nextStop = route && route.stops.find((s) => s.name === bus.nextStop);
-    if (nextStop) bus.etaMinutes = etaMinutes(bus, nextStop, bus.speed || 32);
+    if (nextStop) bus.etaMinutes = etaMinutes(bus, nextStop, bus.speed); // live-speed ETA
     bus.updatedAt = new Date().toISOString();
     const io = req.app.get('io');
     if (io) io.emit('busLocation', busLocationPayload(bus));
